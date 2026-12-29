@@ -3,8 +3,17 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>IMEI Сканер OCR v4</title>
+<title>IMEI Сканер OCR v5</title>
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+<script type="importmap">
+{
+  "imports": {
+    "firebase/app": "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js",
+    "firebase/auth": "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js",
+    "firebase/firestore": "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js"
+  }
+}
+</script>
 <style>
   :root {
     --bg: #0f172a;
@@ -18,13 +27,16 @@
   }
   * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
   body { margin: 0; padding: 12px; background: var(--bg); color: var(--text); }
-  .header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; gap: 8px; }
+  .header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; gap: 8px; flex-wrap: wrap; }
   .header h1 { font-size: 18px; margin: 0; }
-  .badges { display: flex; gap: 6px; }
+  .badges { display: flex; gap: 6px; align-items: center; }
   .badge { padding: 4px 10px; border-radius: 999px; font-weight: 700; font-size: 13px; white-space: nowrap; }
   .badge-ok { background: rgba(16,185,129,.2); color: var(--accent); }
   .badge-warn { background: rgba(245,158,11,.2); color: var(--warn); }
   .status { font-size: 12px; color: var(--accent); margin-top: 2px; }
+
+  .auth-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-size: 12px; }
+  .auth-bar button { flex: none; padding: 6px 10px; font-size: 12px; }
 
   .camera-box {
     position: relative; width: 100%; height: 220px; background: #000;
@@ -55,6 +67,7 @@
     color: #fff; background: var(--btn); cursor: pointer; flex: 1;
   }
   button:active { opacity: 0.85; }
+  button:disabled { opacity: 0.5; cursor: not-allowed; }
   .btn-scan { background: var(--accent); color: #052e16; font-size: 15px; flex: 1.6; }
   .btn-photo { background: #312e81; width: 100%; margin-top: 6px; }
   .btn-danger { background: #7f1d1d; }
@@ -66,17 +79,8 @@
   .zoom-wrap { display: flex; align-items: center; gap: 8px; font-size: 13px; }
   input[type=range] { flex: 1; accent-color: var(--accent); }
 
-  .preview-box canvas {
-    width: 100%; max-height: 95px; object-fit: contain; background: #000; border-radius: 6px; margin-top: 6px;
-  }
+  .preview-box canvas { width: 100%; max-height: 95px; object-fit: contain; background: #000; border-radius: 6px; margin-top: 6px; }
   .small-info { font-size: 11px; color: var(--muted); word-break: break-all; margin-top: 4px; }
-
-  .manual { display: flex; gap: 8px; }
-  .manual input {
-    flex: 1; background: var(--bg); border: 1px solid #334155; border-radius: 8px;
-    color: #fff; padding: 10px; font-size: 15px;
-  }
-  .manual button { flex: 0 0 auto; padding: 10px 16px; }
 
   .candidate-list { display: flex; flex-direction: column; gap: 8px; }
   .candidate-item {
@@ -94,32 +98,37 @@
   }
   .actions { display: flex; gap: 6px; justify-content: flex-end; }
 
-  table { width: 100%; border-collapse: collapse; font-size: 13px; }
-  th, td { text-align: left; padding: 8px 4px; border-bottom: 1px solid #334155; vertical-align: middle; }
-  th { color: var(--muted); font-size: 11px; text-transform: uppercase; }
-  td.imei { font-family: monospace; font-size: 13px; color: var(--accent); font-weight: 700; }
-  .inline-edit {
-    width: 100%; background: #020617; border: 1px solid var(--accent); border-radius: 6px;
-    color: #fff; padding: 5px 7px; font-family: monospace; font-size: 13px;
+  .device-card {
+    background: var(--bg); border: 1px solid #334155; border-radius: 10px; padding: 10px; margin-bottom: 8px;
   }
+  .device-title { font-size: 13px; font-weight: 700; color: var(--accent); margin-bottom: 6px; display: flex; justify-content: space-between; }
+  .device-imei { display: flex; justify-content: space-between; align-items: center; font-family: monospace; font-size: 14px; padding: 4px 0; border-bottom: 1px dashed #334155; }
+  .device-imei:last-child { border-bottom: none; }
+  .device-imei .bad { color: var(--warn); font-size: 11px; }
 </style>
 </head>
 <body>
 
 <div class="header">
   <div>
-    <h1>IMEI Сканер OCR v4</h1>
-    <div id="status" class="status">Запуск камери...</div>
+    <h1>IMEI Сканер OCR v5</h1>
+    <div id="status" class="status">Запуск...</div>
   </div>
   <div class="badges">
-    <div id="counterOk" class="badge badge-ok">0 ок</div>
+    <div id="counterOk" class="badge badge-ok">0 пристроїв</div>
     <div id="counterReview" class="badge badge-warn">0 перевірити</div>
   </div>
 </div>
 
+<div class="auth-bar">
+  <button id="btnLogin" class="btn-blue">Увійти через Google</button>
+  <button id="btnLogout" class="btn-edit" style="display:none;">Вийти</button>
+  <span id="userInfo" class="small-info">Не авторизовано</span>
+</div>
+
 <div class="camera-box" id="camBox">
   <video id="video" autoplay playsinline muted></video>
-  <div class="roi"><div class="roi-label">Наведіть на IMEI (без зайвих штрихкодів)</div></div>
+  <div class="roi"><div class="roi-label">Наведіть на IMEI1 / IMEI2</div></div>
 </div>
 
 <div class="card">
@@ -139,7 +148,7 @@
     <button id="btnTorch">Світло</button>
     <button id="btnScan" class="btn-scan">Сканувати кадр</button>
   </div>
-  <button id="btnPhoto" class="btn-photo">Зробити фото (рідна камера — макро/HDR)</button>
+  <button id="btnPhoto" class="btn-photo">Зробити фото (рідна камера)</button>
   <input type="file" id="fileInput" accept="image/*" capture="environment" style="display:none">
 </div>
 
@@ -154,34 +163,38 @@
 
 <div class="card">
   <div class="card-title">
-    <span>На перевірку оператору (відхилені / кандидати)</span>
+    <span>На перевірку (кандидати з поточного фото)</span>
     <button id="btnApproveAllValid" class="btn-ok">Підтвердити всі Luhn OK</button>
   </div>
   <div id="reviewList" class="candidate-list"></div>
 </div>
 
 <div class="card">
-  <div class="manual">
-    <input type="text" id="manualInput" placeholder="Вручну (15 цифр)" maxlength="15" inputmode="numeric">
-    <button id="btnAddManual">Додати</button>
-  </div>
+  <div class="card-title"><span>Підтверджені пристрої</span></div>
+  <div id="deviceList"></div>
 </div>
 
-<div class="card">
-  <div class="row">
-    <button id="btnCsv" class="btn-blue">CSV</button>
-    <button id="btnCopy">Копіювати</button>
-    <button id="btnClear" class="btn-danger">Очистити</button>
-  </div>
-  <table>
-    <thead>
-      <tr><th>#</th><th>IMEI</th><th>Luhn</th><th>Час</th><th>Дії</th></tr>
-    </thead>
-    <tbody id="listBody"></tbody>
-  </table>
-</div>
+<script type="module">
+import { initializeApp } from 'firebase/app';
+import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged } from 'firebase/auth';
+import { getFirestore, collection, doc, setDoc, deleteDoc, onSnapshot, query, orderBy } from 'firebase/firestore';
 
-<script>
+/* ====== ВСТАВТЕ СВІЙ КОНФІГ ІЗ FIREBASE CONSOLE ====== */
+const firebaseConfig = {
+  apiKey: "AIzaSyB2TN1Tur8u96kPcecH3uMICFSn8LT4u6c",
+  authDomain: "scancamimei.firebaseapp.com",
+  projectId: "scancamimei",
+  storageBucket: "scancamimei.firebasestorage.app",
+  messagingSenderId: "48303393251",
+  appId: "1:48303393251:web:d4b28ba52429eef74b38d6"
+};
+/* ==================================================== */
+
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+const provider = new GoogleAuthProvider();
+
 const video = document.getElementById('video');
 const statusEl = document.getElementById('status');
 const counterOkEl = document.getElementById('counterOk');
@@ -194,7 +207,10 @@ const previewCanvas = document.getElementById('previewCanvas');
 const rawTextEl = document.getElementById('rawText');
 const lastFoundEl = document.getElementById('lastFound');
 const reviewListEl = document.getElementById('reviewList');
-const listBody = document.getElementById('listBody');
+const deviceListEl = document.getElementById('deviceList');
+const userInfoEl = document.getElementById('userInfo');
+const btnLogin = document.getElementById('btnLogin');
+const btnLogout = document.getElementById('btnLogout');
 
 let stream = null;
 let track = null;
@@ -202,10 +218,13 @@ let torchOn = false;
 let hardwareZoom = false;
 let currentZoom = 1;
 let worker = null;
-let editingConfirmedIndex = null;
+let currentUid = null;
 
-let confirmedItems = JSON.parse(localStorage.getItem('imei_v4_confirmed') || '[]');
-let reviewItems = JSON.parse(localStorage.getItem('imei_v4_review') || '[]');
+/* Поточні кандидати з останнього фото: { id, value, luhnOk, reason } */
+let reviewItems = [];
+
+/* Підтверджені пристрої: { id, imeis: [...], time } */
+let devices = [];
 
 function setStatus(txt, isError = false) {
   statusEl.textContent = txt;
@@ -239,7 +258,6 @@ function isValidLuhn(numStr) {
   return sum % 10 === 0;
 }
 
-// Збираємо 15-значні кандидати та рядки з 13-17 цифр для ручної правки оператором
 function extractCandidates(text) {
   const cleaned = text.replace(/[^\d\s:;/|-]/g, ' ');
   const matches = cleaned.match(/\d{13,18}/g) || [];
@@ -250,87 +268,72 @@ function extractCandidates(text) {
     reason: raw.length === 15
       ? (isValidLuhn(raw) ? '15 цифр (Luhn OK)' : '15 цифр (не пройшов Luhn)')
       : `Довжина ${raw.length} замість 15`,
-    luhnOk: raw.length === 15 && isValidLuhn(raw),
-    time: new Date().toLocaleTimeString('uk-UA')
+    luhnOk: raw.length === 15 && isValidLuhn(raw)
   }));
 }
 
-function saveAll() {
-  localStorage.setItem('imei_v4_confirmed', JSON.stringify(confirmedItems));
-  localStorage.setItem('imei_v4_review', JSON.stringify(reviewItems));
-  renderAll();
-}
+/* ---------- Авторизація ---------- */
+btnLogin.addEventListener('click', async () => {
+  try {
+    await signInWithPopup(auth, provider);
+  } catch (e) {
+    setStatus('Помилка входу: ' + e.message, true);
+  }
+});
 
+btnLogout.addEventListener('click', async () => {
+  await signOut(auth);
+});
+
+let unsubscribeDevices = null;
+
+onAuthStateChanged(auth, (user) => {
+  if (unsubscribeDevices) { unsubscribeDevices(); unsubscribeDevices = null; }
+  if (user) {
+    currentUid = user.uid;
+    userInfoEl.textContent = user.email || user.uid;
+    btnLogin.style.display = 'none';
+    btnLogout.style.display = '';
+    setStatus('Авторизовано. Синхронізація...');
+    const col = collection(db, 'users', currentUid, 'devices');
+    const q = query(col, orderBy('time', 'desc'));
+    unsubscribeDevices = onSnapshot(q, (snap) => {
+      devices = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      renderDevices();
+    });
+  } else {
+    currentUid = null;
+    userInfoEl.textContent = 'Не авторизовано';
+    btnLogin.style.display = '';
+    btnLogout.style.display = 'none';
+    devices = [];
+    renderDevices();
+    setStatus('Увійдіть, щоб синхронізувати дані');
+  }
+});
+
+/* ---------- Рендер черги перевірки ---------- */
 function renderReview() {
   counterReviewEl.textContent = `${reviewItems.length} перевірити`;
   reviewListEl.innerHTML = '';
   if (!reviewItems.length) {
-    reviewListEl.innerHTML = '<div class="small-info">Немає відхилених або спірних номерів.</div>';
+    reviewListEl.innerHTML = '<div class="small-info">Немає кандидатів. Зробіть фото.</div>';
     return;
   }
-
   reviewItems.forEach((item, idx) => {
     const div = document.createElement('div');
     div.className = `candidate-item ${item.luhnOk ? '' : 'bad-luhn'}`;
     div.innerHTML = `
       <div class="candidate-top">
         <span class="tag ${item.luhnOk ? 'tag-ok' : 'tag-warn'}">${item.reason}</span>
-        <span class="small-info">${item.time}</span>
       </div>
       <input class="edit-input" type="text" inputmode="numeric" value="${item.value}" data-idx="${idx}">
       <div class="actions">
-        <button class="btn-ok" data-action="confirm" data-idx="${idx}">Підтвердити</button>
         <button class="btn-del" data-action="remove" data-idx="${idx}">Видалити</button>
       </div>
     `;
     reviewListEl.appendChild(div);
   });
-}
-
-function renderConfirmed() {
-  counterOkEl.textContent = `${confirmedItems.length} ок`;
-  listBody.innerHTML = '';
-  [...confirmedItems].reverse().forEach((item, revIdx) => {
-    const realIdx = confirmedItems.length - 1 - revIdx;
-    const tr = document.createElement('tr');
-    const isEditing = editingConfirmedIndex === realIdx;
-    const luhnBadge = isValidLuhn(item.imei)
-      ? '<span class="tag tag-ok">OK</span>'
-      : '<span class="tag tag-warn">!</span>';
-
-    tr.innerHTML = `
-      <td>${realIdx + 1}</td>
-      <td class="imei">
-        ${isEditing
-          ? `<input class="inline-edit" id="editConfirmedInput" type="text" inputmode="numeric" maxlength="15" value="${item.imei}">`
-          : item.imei}
-      </td>
-      <td>${luhnBadge}</td>
-      <td style="font-size:11px;color:#94a3b8">${item.time}</td>
-      <td style="white-space:nowrap;">
-        ${isEditing
-          ? `<button class="btn-ok" data-action="save-edit" data-idx="${realIdx}">Зб.</button>`
-          : `<button class="btn-edit" data-action="edit" data-idx="${realIdx}">Ред.</button>`}
-        <button class="btn-del" data-action="del" data-idx="${realIdx}">✕</button>
-      </td>
-    `;
-    listBody.appendChild(tr);
-  });
-}
-
-function renderAll() {
-  renderReview();
-  renderConfirmed();
-}
-
-function addConfirmed(imei) {
-  const clean = String(imei || '').replace(/\D/g, '');
-  if (clean.length !== 15) return false;
-  if (confirmedItems.some(i => i.imei === clean)) return false;
-  confirmedItems.push({ imei: clean, time: new Date().toLocaleTimeString('uk-UA') });
-  reviewItems = reviewItems.filter(r => r.value !== clean);
-  saveAll();
-  return true;
 }
 
 reviewListEl.addEventListener('input', e => {
@@ -344,87 +347,86 @@ reviewListEl.addEventListener('input', e => {
   reviewItems[idx].reason = clean.length === 15
     ? (reviewItems[idx].luhnOk ? '15 цифр (Luhn OK)' : '15 цифр (не пройшов Luhn)')
     : `Довжина ${clean.length} замість 15`;
-  localStorage.setItem('imei_v4_review', JSON.stringify(reviewItems));
 });
 
 reviewListEl.addEventListener('click', e => {
   const action = e.target.dataset.action;
   if (!action) return;
   const idx = Number(e.target.dataset.idx);
-  const item = reviewItems[idx];
-  if (!item) return;
-
-  if (action === 'confirm') {
-    const clean = item.value.replace(/\D/g, '');
-    if (clean.length !== 15) {
-      setStatus('Для підтвердження потрібно 15 цифр', true);
-      return;
-    }
-    if (confirmedItems.some(c => c.imei === clean)) {
-      setStatus('Цей IMEI вже є у списку', true);
-      return;
-    }
-    confirmedItems.push({ imei: clean, time: new Date().toLocaleTimeString('uk-UA') });
+  if (action === 'remove') {
     reviewItems.splice(idx, 1);
-    beep();
-    saveAll();
-    setStatus(`Підтверджено IMEI: ${clean}`);
-  } else if (action === 'remove') {
-    reviewItems.splice(idx, 1);
-    saveAll();
+    renderReview();
   }
 });
 
-document.getElementById('btnApproveAllValid').addEventListener('click', () => {
-  let moved = 0;
-  const remaining = [];
-  for (const item of reviewItems) {
-    const clean = item.value.replace(/\D/g, '');
-    if (clean.length === 15 && isValidLuhn(clean) && !confirmedItems.some(c => c.imei === clean)) {
-      confirmedItems.push({ imei: clean, time: new Date().toLocaleTimeString('uk-UA') });
-      moved++;
-    } else {
-      remaining.push(item);
-    }
-  }
-  reviewItems = remaining;
-  if (moved > 0) beep();
-  saveAll();
-  setStatus(`Перенесено Luhn OK: ${moved}`);
+/* Підтвердити всі Luhn OK як ОДИН пристрій */
+document.getElementById('btnApproveAllValid').addEventListener('click', async () => {
+  if (!currentUid) { setStatus('Спочатку увійдіть', true); return; }
+  const valid = reviewItems
+    .map(r => r.value.replace(/\D/g, ''))
+    .filter(v => v.length === 15 && isValidLuhn(v));
+  if (!valid.length) { setStatus('Немає Luhn OK кандидатів', true); return; }
+
+  await saveDevice(valid);
+  reviewItems = reviewItems.filter(r => !valid.includes(r.value.replace(/\D/g, '')));
+  renderReview();
+  beep();
+  setStatus(`Збережено пристрій з ${valid.length} IMEI`);
 });
 
-listBody.addEventListener('click', e => {
+/* ---------- Збереження пристрою ---------- */
+async function saveDevice(imeis) {
+  if (!currentUid) return;
+  const id = `dev_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const docRef = doc(db, 'users', currentUid, 'devices', id);
+  await setDoc(docRef, {
+    imeis: imeis,
+    time: Date.now()
+  });
+}
+
+/* ---------- Рендер підтверджених пристроїв ---------- */
+function renderDevices() {
+  counterOkEl.textContent = `${devices.length} пристроїв`;
+  deviceListEl.innerHTML = '';
+  if (!devices.length) {
+    deviceListEl.innerHTML = '<div class="small-info">Підтверджених пристроїв немає.</div>';
+    return;
+  }
+  devices.forEach((dev) => {
+    const card = document.createElement('div');
+    card.className = 'device-card';
+    const timeStr = new Date(dev.time).toLocaleString('uk-UA');
+    card.innerHTML = `
+      <div class="device-title">
+        <span>Пристрій (${dev.imeis.length} IMEI)</span>
+        <span class="small-info">${timeStr}</span>
+      </div>
+      ${dev.imeis.map((im, i) => `
+        <div class="device-imei">
+          <span>IMEI${i + 1}: ${im}</span>
+          ${isValidLuhn(im) ? '' : '<span class="bad">Luhn!</span>'}
+        </div>
+      `).join('')}
+      <div class="actions" style="margin-top:6px;">
+        <button class="btn-del" data-action="del-device" data-id="${dev.id}">Видалити пристрій</button>
+      </div>
+    `;
+    deviceListEl.appendChild(card);
+  });
+}
+
+deviceListEl.addEventListener('click', async e => {
   const action = e.target.dataset.action;
-  if (!action) return;
-  const idx = Number(e.target.dataset.idx);
-
-  if (action === 'edit') {
-    editingConfirmedIndex = idx;
-    renderConfirmed();
-    const inp = document.getElementById('editConfirmedInput');
-    if (inp) inp.focus();
-  } else if (action === 'save-edit') {
-    const inp = document.getElementById('editConfirmedInput');
-    const clean = (inp ? inp.value : '').replace(/\D/g, '');
-    if (clean.length !== 15) {
-      setStatus('IMEI має містити рівно 15 цифр', true);
-      return;
-    }
-    if (confirmedItems.some((c, i) => i !== idx && c.imei === clean)) {
-      setStatus('Дублікат IMEI у списку', true);
-      return;
-    }
-    confirmedItems[idx].imei = clean;
-    editingConfirmedIndex = null;
-    saveAll();
-    setStatus('Зміни збережено');
-  } else if (action === 'del') {
-    confirmedItems.splice(idx, 1);
-    if (editingConfirmedIndex === idx) editingConfirmedIndex = null;
-    saveAll();
+  if (action === 'del-device') {
+    const id = e.target.dataset.id;
+    if (!currentUid || !confirm('Видалити пристрій?')) return;
+    await deleteDoc(doc(db, 'users', currentUid, 'devices', id));
+    setStatus('Пристрій видалено');
   }
 });
 
+/* ---------- Камера ---------- */
 async function initCamera() {
   try {
     stream = await navigator.mediaDevices.getUserMedia({
@@ -494,6 +496,7 @@ function preprocessCanvas(sourceCanvas) {
   ctx.putImageData(imgData, 0, 0);
 }
 
+/* ---------- OCR ---------- */
 async function runOCR(canvas) {
   setStatus('Розпізнавання...');
   previewCanvas.width = canvas.width;
@@ -512,20 +515,15 @@ async function runOCR(canvas) {
   const { data: { text } } = await worker.recognize(canvas);
   rawTextEl.textContent = text.trim() || '(порожньо)';
 
-  const candidates = extractCandidates(text);
-  let addedReview = 0;
-  for (const cand of candidates) {
-    const existsConfirmed = confirmedItems.some(c => c.imei === cand.value);
-    const existsReview = reviewItems.some(r => r.value === cand.value);
-    if (!existsConfirmed && !existsReview) {
-      reviewItems.unshift(cand);
-      addedReview++;
-    }
-  }
+  // ОЧИЩЕННЯ попередньої черги при новому фото
+  reviewItems = [];
 
-  saveAll();
-  lastFoundEl.textContent = `Кандидатів: ${candidates.length} (нових у черзі: ${addedReview})`;
-  setStatus(addedReview > 0 ? `Додано на перевірку: ${addedReview}` : 'Нових кандидатів не знайдено');
+  const candidates = extractCandidates(text);
+  reviewItems = candidates;
+
+  renderReview();
+  lastFoundEl.textContent = `Кандидатів: ${candidates.length}`;
+  setStatus(candidates.length > 0 ? `Знайдено: ${candidates.length}` : 'Нічого не знайдено');
 }
 
 document.getElementById('btnScan').addEventListener('click', () => {
@@ -570,48 +568,9 @@ document.getElementById('fileInput').addEventListener('change', e => {
   e.target.value = '';
 });
 
-document.getElementById('btnAddManual').addEventListener('click', () => {
-  const inp = document.getElementById('manualInput');
-  const val = inp.value.replace(/\D/g, '');
-  if (val.length === 15) {
-    if (addConfirmed(val)) {
-      beep();
-      inp.value = '';
-      setStatus(`Додано IMEI: ${val}`);
-    } else {
-      setStatus('Цей IMEI вже є у списку', true);
-    }
-  } else {
-    alert('Введіть рівно 15 цифр');
-  }
-});
-
-document.getElementById('btnCopy').addEventListener('click', () => {
-  const txt = confirmedItems.map(i => i.imei).join('\n');
-  navigator.clipboard.writeText(txt).then(() => setStatus('Скопійовано!'));
-});
-
-document.getElementById('btnCsv').addEventListener('click', () => {
-  let csv = '\uFEFFIMEI;Luhn;Час\n';
-  confirmedItems.forEach(i => {
-    csv += `="${i.imei}";${isValidLuhn(i.imei) ? 'OK' : 'CHECK'};${i.time}\n`;
-  });
-  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = `imei_${new Date().toISOString().slice(0,10)}.csv`;
-  a.click();
-});
-
-document.getElementById('btnClear').addEventListener('click', () => {
-  if (confirm('Очистити підтверджений список?')) {
-    confirmedItems = [];
-    editingConfirmedIndex = null;
-    saveAll();
-  }
-});
-
-renderAll();
+/* ---------- Старт ---------- */
+renderReview();
+renderDevices();
 initCamera();
 </script>
 </body>
