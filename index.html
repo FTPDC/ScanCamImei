@@ -40,23 +40,17 @@
 
   .camera-box {
     position: relative; width: 100%; height: 220px; background: #000;
-    touch-action: none;
     border-radius: 14px; overflow: hidden; margin-bottom: 10px; border: 1px solid #334155;
   }
   video { width: 100%; height: 100%; object-fit: cover; transition: transform 0.1s linear; }
-   .roi {
-    position: absolute; border: 2px solid var(--accent); border-radius: 6px;
-    box-shadow: 0 0 0 9999px rgba(0,0,0,0.45);
-    cursor: move; touch-action: none; user-select: none;
-  }
-  .roi-handle {
-    position: absolute; right: -10px; bottom: -10px; width: 24px; height: 24px;
-    background: var(--accent); border-radius: 50%; border: 2px solid #052e16;
-    cursor: nwse-resize; touch-action: none;
+  .roi {
+    position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+    width: 90%; height: 86px; border: 2px solid var(--accent); border-radius: 10px;
+    box-shadow: 0 0 0 9999px rgba(0,0,0,0.45); pointer-events: none;
   }
   .roi-label {
-    position: absolute; top: -22px; left: 0; font-size: 11px; color: var(--accent);
-    white-space: nowrap; pointer-events: none;
+    position: absolute; bottom: -20px; left: 50%; transform: translateX(-50%);
+    font-size: 11px; color: var(--accent); white-space: nowrap;
   }
 
   .card { background: var(--card); border-radius: 12px; padding: 10px; margin-bottom: 10px; }
@@ -134,10 +128,7 @@
 
 <div class="camera-box" id="camBox">
   <video id="video" autoplay playsinline muted></video>
-  <div class="roi" id="roi">
-  <div class="roi-label">Перетягніть рамку</div>
-  <div class="roi-handle" id="roiHandle"></div>
-</div>
+  <div class="roi"><div class="roi-label">Наведіть на IMEI1 / IMEI2</div></div>
 </div>
 
 <div class="card">
@@ -185,16 +176,8 @@
 
 <script type="module">
 import { initializeApp } from 'firebase/app';
-import {
-  getAuth,
-  GoogleAuthProvider,
-  signInWithPopup,
-  signInWithRedirect,
-  getRedirectResult,
-  signOut,
-  onAuthStateChanged
-} from 'firebase/auth';
-import { getFirestore, collection, doc, setDoc, deleteDoc, onSnapshot, query, orderBy, serverTimestamp } from 'firebase/firestore';
+import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged } from 'firebase/auth';
+import { getFirestore, collection, doc, setDoc, deleteDoc, onSnapshot, query, orderBy } from 'firebase/firestore';
 
 /* ====== ВСТАВТЕ СВІЙ КОНФІГ ІЗ FIREBASE CONSOLE ====== */
 const firebaseConfig = {
@@ -228,9 +211,6 @@ const deviceListEl = document.getElementById('deviceList');
 const userInfoEl = document.getElementById('userInfo');
 const btnLogin = document.getElementById('btnLogin');
 const btnLogout = document.getElementById('btnLogout');
-const camBox = document.getElementById('camBox');
-const roi = document.getElementById('roi');
-const roiHandle = document.getElementById('roiHandle');
 
 let stream = null;
 let track = null;
@@ -245,114 +225,6 @@ let reviewItems = [];
 
 /* Підтверджені пристрої: { id, imeis: [...], time } */
 let devices = [];
-
-/* ---------- ROI: збереження / відновлення ---------- */
-const ROI_KEY = 'imei_roi_v5';
-const ROI_MIN = 40;
-
-function applyRoi(rect) {
-  const maxW = camBox.clientWidth;
-  const maxH = camBox.clientHeight;
-  const w = Math.max(ROI_MIN, Math.min(rect.w, maxW));
-  const h = Math.max(ROI_MIN, Math.min(rect.h, maxH));
-  const x = Math.max(0, Math.min(rect.x, maxW - w));
-  const y = Math.max(0, Math.min(rect.y, maxH - h));
-  roi.style.left = x + 'px';
-  roi.style.top = y + 'px';
-  roi.style.width = w + 'px';
-  roi.style.height = h + 'px';
-}
-
-function saveRoi() {
-  const r = {
-    x: parseFloat(roi.style.left) || 0,
-    y: parseFloat(roi.style.top) || 0,
-    w: parseFloat(roi.style.width) || 0,
-    h: parseFloat(roi.style.height) || 0
-  };
-  localStorage.setItem(ROI_KEY, JSON.stringify(r));
-}
-
-function loadRoi() {
-  const raw = localStorage.getItem(ROI_KEY);
-  const maxW = camBox.clientWidth;
-  const maxH = camBox.clientHeight;
-  if (raw) {
-    try {
-      const r = JSON.parse(raw);
-      if (r.w > maxW || r.h > maxH) {
-        const k = Math.min(maxW / r.w, maxH / r.h);
-        r.x *= k; r.y *= k; r.w *= k; r.h *= k;
-      }
-      applyRoi(r);
-      return;
-    } catch (e) {}
-  }
-  const w = Math.round(maxW * 0.8);
-  const h = Math.round(maxH * 0.25);
-  applyRoi({ x: (maxW - w) / 2, y: (maxH - h) / 2, w, h });
-}
-
-let dragMode = null;
-let dragStart = null;
-
-function getPoint(e) {
-  if (e.touches && e.touches[0]) return { x: e.touches[0].clientX, y: e.touches[0].clientY };
-  return { x: e.clientX, y: e.clientY };
-}
-
-roi.addEventListener('pointerdown', e => {
-  if (e.target === roiHandle) return;
-  dragMode = 'move';
-  const p = getPoint(e);
-  dragStart = {
-    px: p.x, py: p.y,
-    x: parseFloat(roi.style.left) || 0,
-    y: parseFloat(roi.style.top) || 0,
-    w: parseFloat(roi.style.width) || 0,
-    h: parseFloat(roi.style.height) || 0
-  };
-  roi.setPointerCapture(e.pointerId);
-  e.preventDefault();
-});
-
-roiHandle.addEventListener('pointerdown', e => {
-  dragMode = 'resize';
-  const p = getPoint(e);
-  dragStart = {
-    px: p.x, py: p.y,
-    x: parseFloat(roi.style.left) || 0,
-    y: parseFloat(roi.style.top) || 0,
-    w: parseFloat(roi.style.width) || 0,
-    h: parseFloat(roi.style.height) || 0
-  };
-  roiHandle.setPointerCapture(e.pointerId);
-  e.preventDefault();
-  e.stopPropagation();
-});
-
-function onPointerMove(e) {
-  if (!dragMode || !dragStart) return;
-  const p = getPoint(e);
-  const dx = p.x - dragStart.px;
-  const dy = p.y - dragStart.py;
-  if (dragMode === 'move') {
-    applyRoi({ x: dragStart.x + dx, y: dragStart.y + dy, w: dragStart.w, h: dragStart.h });
-  } else if (dragMode === 'resize') {
-    applyRoi({ x: dragStart.x, y: dragStart.y, w: dragStart.w + dx, h: dragStart.h + dy });
-  }
-}
-
-function onPointerUp() {
-  if (!dragMode) return;
-  dragMode = null;
-  dragStart = null;
-  saveRoi();
-}
-
-window.addEventListener('pointermove', onPointerMove);
-window.addEventListener('pointerup', onPointerUp);
-window.addEventListener('pointercancel', onPointerUp);  
 
 function setStatus(txt, isError = false) {
   statusEl.textContent = txt;
@@ -399,28 +271,13 @@ function extractCandidates(text) {
     luhnOk: raw.length === 15 && isValidLuhn(raw)
   }));
 }
-/* ---------- Авторизація та синхронізація ---------- */
 
+/* ---------- Авторизація ---------- */
 btnLogin.addEventListener('click', async () => {
   try {
     await signInWithPopup(auth, provider);
   } catch (e) {
-    const code = e?.code || '';
-    // Fallback на redirect, якщо popup заблоковано або не підтримується
-    if (
-      code === 'auth/popup-blocked' ||
-      code === 'auth/operation-not-supported-in-this-environment'
-    ) {
-      try {
-        await signInWithRedirect(auth, provider);
-      } catch (e2) {
-        setStatus('Помилка входу: ' + e2.message, true);
-      }
-    } else if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-      setStatus('Вхід скасовано');
-    } else {
-      setStatus('Помилка входу: ' + e.message, true);
-    }
+    setStatus('Помилка входу: ' + e.message, true);
   }
 });
 
@@ -429,47 +286,23 @@ btnLogout.addEventListener('click', async () => {
 });
 
 let unsubscribeDevices = null;
-let syncedUid = null;
 
-function startDevicesSync(uid) {
-  if (unsubscribeDevices) {
-    unsubscribeDevices();
-    unsubscribeDevices = null;
-  }
-  syncedUid = uid;
-
-  const col = collection(db, 'users', uid, 'devices');
-  const q = query(col, orderBy('time', 'desc'));
-
-  unsubscribeDevices = onSnapshot(
-    q,
-    (snap) => {
-      devices = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-      renderDevices();
-    },
-    (err) => {
-      setStatus('Помилка синхронізації: ' + err.message, true);
-    }
-  );
-}
-
-function applyAuthUser(user) {
+onAuthStateChanged(auth, (user) => {
+  if (unsubscribeDevices) { unsubscribeDevices(); unsubscribeDevices = null; }
   if (user) {
     currentUid = user.uid;
     userInfoEl.textContent = user.email || user.uid;
     btnLogin.style.display = 'none';
     btnLogout.style.display = '';
     setStatus('Авторизовано. Синхронізація...');
-    if (syncedUid !== user.uid) {
-      startDevicesSync(user.uid);
-    }
+    const col = collection(db, 'users', currentUid, 'devices');
+    const q = query(col, orderBy('time', 'desc'));
+    unsubscribeDevices = onSnapshot(q, (snap) => {
+      devices = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      renderDevices();
+    });
   } else {
     currentUid = null;
-    syncedUid = null;
-    if (unsubscribeDevices) {
-      unsubscribeDevices();
-      unsubscribeDevices = null;
-    }
     userInfoEl.textContent = 'Не авторизовано';
     btnLogin.style.display = '';
     btnLogout.style.display = 'none';
@@ -477,23 +310,6 @@ function applyAuthUser(user) {
     renderDevices();
     setStatus('Увійдіть, щоб синхронізувати дані');
   }
-}
-
-// Обробка повернення після redirect (потрібно для iOS / fallback)
-getRedirectResult(auth)
-  .then((result) => {
-    if (result && result.user) {
-      applyAuthUser(result.user);
-      setStatus('Вхід виконано');
-    }
-  })
-  .catch((e) => {
-    setStatus('Помилка входу: ' + e.message, true);
-  });
-
-// Основне відстеження стану входу
-onAuthStateChanged(auth, (user) => {
-  applyAuthUser(user);
 });
 
 /* ---------- Рендер черги перевірки ---------- */
@@ -561,25 +377,11 @@ document.getElementById('btnApproveAllValid').addEventListener('click', async ()
 /* ---------- Збереження пристрою ---------- */
 async function saveDevice(imeis) {
   if (!currentUid) return;
-  const user = auth.currentUser;
-  const email = user?.email || '';
   const id = `dev_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
   const docRef = doc(db, 'users', currentUid, 'devices', id);
-
   await setDoc(docRef, {
     imeis: imeis,
-    email: email,
-    time: Date.now(),
-    createdAt: serverTimestamp()
-  });
-
-  const histId = `hist_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-  await setDoc(doc(collection(db, 'users', currentUid, 'history'), histId), {
-    uid: currentUid,
-    email: email,
-    imeis: imeis,
-    timestamp: serverTimestamp(),
-    userAgent: navigator.userAgent
+    time: Date.now()
   });
 }
 
@@ -594,16 +396,13 @@ function renderDevices() {
   devices.forEach((dev) => {
     const card = document.createElement('div');
     card.className = 'device-card';
-    const timeStr = dev.time ? new Date(dev.time).toLocaleString('uk-UA') : '';
-    const emailStr = dev.email ? dev.email : '';
-    const imeis = Array.isArray(dev.imeis) ? dev.imeis : [];
-
+    const timeStr = new Date(dev.time).toLocaleString('uk-UA');
     card.innerHTML = `
       <div class="device-title">
-        <span>Пристрій (${imeis.length} IMEI)</span>
-        <span class="small-info">${timeStr}${emailStr ? ' · ' + emailStr : ''}</span>
+        <span>Пристрій (${dev.imeis.length} IMEI)</span>
+        <span class="small-info">${timeStr}</span>
       </div>
-      ${imeis.map((im, i) => `
+      ${dev.imeis.map((im, i) => `
         <div class="device-imei">
           <span>IMEI${i + 1}: ${im}</span>
           ${isValidLuhn(im) ? '' : '<span class="bad">Luhn!</span>'}
@@ -727,49 +526,22 @@ async function runOCR(canvas) {
   setStatus(candidates.length > 0 ? `Знайдено: ${candidates.length}` : 'Нічого не знайдено');
 }
 
-function cropByRoi() {
-  if (!video.videoWidth) return null;
-  const boxW = camBox.clientWidth;
-  const boxH = camBox.clientHeight;
-
-  const rx = parseFloat(roi.style.left) || 0;
-  const ry = parseFloat(roi.style.top) || 0;
-  const rw = parseFloat(roi.style.width) || 0;
-  const rh = parseFloat(roi.style.height) || 0;
-
+document.getElementById('btnScan').addEventListener('click', () => {
+  if (!video.videoWidth) return;
   const vw = video.videoWidth;
   const vh = video.videoHeight;
-  const scaleX = vw / boxW;
-  const scaleY = vh / boxH;
-  const coverScale = Math.max(scaleX, scaleY);
-  const displayedW = vw / coverScale;
-  const displayedH = vh / coverScale;
-  const offsetX = (boxW - displayedW) / 2;
-  const offsetY = (boxH - displayedH) / 2;
 
-  const vx = (rx - offsetX) * coverScale;
-  const vy = (ry - offsetY) * coverScale;
-  const vwCrop = rw * coverScale;
-  const vhCrop = rh * coverScale;
-
-  const zoom = hardwareZoom ? 1 : currentZoom;
-  const cx = vx + vwCrop / 2;
-  const cy = vy + vhCrop / 2;
-  const cropW = vwCrop / zoom;
-  const cropH = vhCrop / zoom;
-  const sx = Math.max(0, Math.min(vw - cropW, cx - cropW / 2));
-  const sy = Math.max(0, Math.min(vh - cropH, cy - cropH / 2));
+  const scale = hardwareZoom ? 1 : currentZoom;
+  const cropW = (vw * 0.9) / scale;
+  const cropH = (vh * 0.36) / scale;
+  const sx = (vw - cropW) / 2;
+  const sy = (vh - cropH) / 2;
 
   const canvas = document.createElement('canvas');
-  canvas.width = Math.max(300, Math.round(cropW));
-  canvas.height = Math.max(120, Math.round(cropH));
+  canvas.width = Math.max(600, Math.round(cropW));
+  canvas.height = Math.max(200, Math.round(cropH));
   canvas.getContext('2d').drawImage(video, sx, sy, cropW, cropH, 0, 0, canvas.width, canvas.height);
-  return canvas;
-}
 
-document.getElementById('btnScan').addEventListener('click', () => {
-  const canvas = cropByRoi();
-  if (!canvas) return;
   preprocessCanvas(canvas);
   runOCR(canvas);
 });
@@ -782,34 +554,15 @@ document.getElementById('fileInput').addEventListener('change', e => {
   const file = e.target.files[0];
   if (!file) return;
   const img = new Image();
- img.onload = () => {
-  const maxW = 1600;
-  const ratio = img.width > maxW ? maxW / img.width : 1;
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.round(img.width * ratio);
-  canvas.height = Math.round(img.height * ratio);
-  const ctx = canvas.getContext('2d');
-  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-
-  const boxW = camBox.clientWidth;
-  const boxH = camBox.clientHeight;
-  const rx = parseFloat(roi.style.left) || 0;
-  const ry = parseFloat(roi.style.top) || 0;
-  const rw = parseFloat(roi.style.width) || 0;
-  const rh = parseFloat(roi.style.height) || 0;
-
-  const x = Math.round((rx / boxW) * canvas.width);
-  const y = Math.round((ry / boxH) * canvas.height);
-  const w = Math.round((rw / boxW) * canvas.width);
-  const h = Math.round((rh / boxH) * canvas.height);
-
-  const cropped = document.createElement('canvas');
-  cropped.width = Math.max(300, w);
-  cropped.height = Math.max(120, h);
-  cropped.getContext('2d').drawImage(canvas, x, y, w, h, 0, 0, cropped.width, cropped.height);
-
-  preprocessCanvas(cropped);
-  runOCR(cropped);
+  img.onload = () => {
+    const maxW = 1600;
+    const ratio = img.width > maxW ? maxW / img.width : 1;
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(img.width * ratio);
+    canvas.height = Math.round(img.height * ratio);
+    canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+    preprocessCanvas(canvas);
+    runOCR(canvas);
   };
   img.src = URL.createObjectURL(file);
   e.target.value = '';
@@ -818,7 +571,6 @@ document.getElementById('fileInput').addEventListener('change', e => {
 /* ---------- Старт ---------- */
 renderReview();
 renderDevices();
-loadRoi();
 initCamera();
 </script>
 </body>
