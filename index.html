@@ -185,7 +185,15 @@
 
 <script type="module">
 import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider, signInWithRedirect, getRedirectResult, signOut, onAuthStateChanged } from 'firebase/auth';
+import {
+  getAuth,
+  GoogleAuthProvider,
+  signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
+  signOut,
+  onAuthStateChanged
+} from 'firebase/auth';
 import { getFirestore, collection, doc, setDoc, deleteDoc, onSnapshot, query, orderBy, serverTimestamp } from 'firebase/firestore';
 
 /* ====== ВСТАВТЕ СВІЙ КОНФІГ ІЗ FIREBASE CONSOLE ====== */
@@ -391,13 +399,28 @@ function extractCandidates(text) {
     luhnOk: raw.length === 15 && isValidLuhn(raw)
   }));
 }
+/* ---------- Авторизація та синхронізація ---------- */
 
-/* ---------- Авторизація ---------- */
 btnLogin.addEventListener('click', async () => {
   try {
-    await signInWithRedirect(auth, provider);
+    await signInWithPopup(auth, provider);
   } catch (e) {
-    setStatus('Помилка входу: ' + e.message, true);
+    const code = e?.code || '';
+    // Fallback на redirect, якщо popup заблоковано або не підтримується
+    if (
+      code === 'auth/popup-blocked' ||
+      code === 'auth/operation-not-supported-in-this-environment'
+    ) {
+      try {
+        await signInWithRedirect(auth, provider);
+      } catch (e2) {
+        setStatus('Помилка входу: ' + e2.message, true);
+      }
+    } else if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+      setStatus('Вхід скасовано');
+    } else {
+      setStatus('Помилка входу: ' + e.message, true);
+    }
   }
 });
 
@@ -406,23 +429,47 @@ btnLogout.addEventListener('click', async () => {
 });
 
 let unsubscribeDevices = null;
+let syncedUid = null;
 
-onAuthStateChanged(auth, (user) => {
-  if (unsubscribeDevices) { unsubscribeDevices(); unsubscribeDevices = null; }
+function startDevicesSync(uid) {
+  if (unsubscribeDevices) {
+    unsubscribeDevices();
+    unsubscribeDevices = null;
+  }
+  syncedUid = uid;
+
+  const col = collection(db, 'users', uid, 'devices');
+  const q = query(col, orderBy('time', 'desc'));
+
+  unsubscribeDevices = onSnapshot(
+    q,
+    (snap) => {
+      devices = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      renderDevices();
+    },
+    (err) => {
+      setStatus('Помилка синхронізації: ' + err.message, true);
+    }
+  );
+}
+
+function applyAuthUser(user) {
   if (user) {
     currentUid = user.uid;
     userInfoEl.textContent = user.email || user.uid;
     btnLogin.style.display = 'none';
     btnLogout.style.display = '';
     setStatus('Авторизовано. Синхронізація...');
-    const col = collection(db, 'users', currentUid, 'devices');
-    const q = query(col, orderBy('time', 'desc'));
-    unsubscribeDevices = onSnapshot(q, (snap) => {
-      devices = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-      renderDevices();
-    });
+    if (syncedUid !== user.uid) {
+      startDevicesSync(user.uid);
+    }
   } else {
     currentUid = null;
+    syncedUid = null;
+    if (unsubscribeDevices) {
+      unsubscribeDevices();
+      unsubscribeDevices = null;
+    }
     userInfoEl.textContent = 'Не авторизовано';
     btnLogin.style.display = '';
     btnLogout.style.display = 'none';
@@ -430,16 +477,24 @@ onAuthStateChanged(auth, (user) => {
     renderDevices();
     setStatus('Увійдіть, щоб синхронізувати дані');
   }
-});
-  getRedirectResult(auth)
+}
+
+// Обробка повернення після redirect (потрібно для iOS / fallback)
+getRedirectResult(auth)
   .then((result) => {
     if (result && result.user) {
+      applyAuthUser(result.user);
       setStatus('Вхід виконано');
     }
   })
   .catch((e) => {
     setStatus('Помилка входу: ' + e.message, true);
   });
+
+// Основне відстеження стану входу
+onAuthStateChanged(auth, (user) => {
+  applyAuthUser(user);
+});
 
 /* ---------- Рендер черги перевірки ---------- */
 function renderReview() {
